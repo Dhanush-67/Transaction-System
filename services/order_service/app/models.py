@@ -1,3 +1,4 @@
+from sqlalchemy import Boolean, Column, Integer
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
@@ -15,3 +16,14 @@ class Order(Base):
 
     refund_pending: Mapped[bool] = mapped_column(default=False)
     release_pending: Mapped[bool] = mapped_column(default=False)
+
+class OutboxEvent(Base):
+    __tablename__ = "outbox_events"
+
+    id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, nullable=False)
+    is_published = Column(
+        Boolean,
+        nullable=False,
+        default=False
+    )

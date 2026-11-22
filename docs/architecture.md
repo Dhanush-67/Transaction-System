@@ -302,3 +302,35 @@ Recovery Worker
 - ACKs successfully resolved jobs.
 - Publishes unfinished jobs to the retry queue.
 - Moves jobs to the DLQ after 5 unsuccessful attempts.
+
+## Transaction System — Recovery Architecture
+
+```mermaid
+flowchart TD
+    A["Order Service<br/>Atomically updates order + creates outbox event"]
+    B[("PostgreSQL<br/>Orders + Outbox Events")]
+    C["Outbox Publisher<br/>Polls unpublished events"]
+    D["RabbitMQ<br/>Main Recovery Queue"]
+    E["Recovery Worker<br/>Queries PostgreSQL and attempts recovery"]
+    F["Completed<br/>ACK message"]
+    G["Unresolved<br/>Delayed Retry Queue"]
+    H["Dead-Letter Queue<br/>Retries exhausted"]
+
+    A --> B
+    B --> C
+    C --> D
+    D --> E
+    E -->|Recovered| F
+    E -->|Retry needed| G
+    G -->|TTL expires| D
+    E -->|Max retries reached| H
+```
+
+### Key Concepts
+
+- **Transactional Outbox:** The order update and outbox event are committed in one PostgreSQL transaction.
+- **Outbox Publisher:** Reads unpublished events, sends them to RabbitMQ, and marks them published after confirmation.
+- **Recovery Worker:** Consumes recovery jobs and attempts to resolve the order.
+- **Delayed Retry Queue:** Holds unresolved jobs temporarily before returning them to the main queue.
+- **Dead-Letter Queue (DLQ):** Stores jobs that exhaust their retry limit.
+- **Idempotency:** Duplicate messages can be processed safely without repeating completed operations.
