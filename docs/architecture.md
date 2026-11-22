@@ -229,3 +229,76 @@ Reservation release failed
 Commit request times out and the Order Service cannot determine whether the reservation was committed
 → PENDING_COMPENSATION
 ```
+
+## Recovery Architecture (RabbitMQ)
+
+### Architecture Flow
+
+```text
+Order Service
+    |
+    | Order enters PAYMENT_UNKNOWN
+    | or PENDING_COMPENSATION
+    |
+    | Publish {order_id, retry_count: 0}
+    v
+RabbitMQ: Main Queue (order_recovery)
+    |
+    | Delivers recovery job
+    v
+Recovery Worker
+    |
+    | Query PostgreSQL for latest order status
+    | Run existing recovery functions
+    |
+    +-- COMPLETED / FAILED
+    |       |
+    |       v
+    |   ACK original message
+    |   (Recovery complete)
+    |
+    +-- Still unresolved
+            |
+            +-- Retry count < 5
+            |       |
+            |       v
+            |   RabbitMQ: Retry Queue
+            |   (order_recovery_retry)
+            |       |
+            |       | Wait 10 seconds (TTL)
+            |       | Dead-letter back to main queue
+            |       v
+            |   Main Queue -> Recovery Worker
+            |
+            +-- Retry count >= 5
+                    |
+                    v
+                RabbitMQ: Dead-Letter Queue
+                (order_recovery_dlq)
+                    |
+                    v
+                Await manual investigation
+```
+
+### Key Components
+
+**Order Service (Producer)**
+
+- Saves order status in PostgreSQL.
+- Publishes recovery jobs containing `order_id` and optionally `retry_count`.
+- Uses persistent messages and publisher confirmations.
+
+**RabbitMQ**
+
+- `order_recovery`: Main queue for recovery jobs.
+- `order_recovery_retry`: Holds failed recovery jobs for 10 seconds before routing them back.
+- `order_recovery_dlq`: Holds jobs that exhaust their retry limit.
+
+**Recovery Worker (Consumer)**
+
+- Consumes recovery jobs from the main queue.
+- Queries PostgreSQL for the latest order state.
+- Calls `resolve_unknown_payment()` or `recover_compensation()`.
+- ACKs successfully resolved jobs.
+- Publishes unfinished jobs to the retry queue.
+- Moves jobs to the DLQ after 5 unsuccessful attempts.

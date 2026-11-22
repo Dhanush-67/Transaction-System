@@ -25,6 +25,14 @@ python -m uvicorn services.name_service.app.main:app --reload --port 8001
     For payment migrations, run **from the repository root** with the payment configuration:
     alembic -c services/payment_service/alembic.ini upgrade head
 
+Starting worker service:
+python -m services.order_service.app.worker
+
+Starting rabbitmq container:
+docker start transaction-rabbitmq
+url: http://localhost:15672/
+username and password: guest
+
 Installing a new package:
 pip install ...
 

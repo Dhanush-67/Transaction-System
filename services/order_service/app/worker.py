@@ -34,6 +34,11 @@ def run_worker():
         }
     )
 
+    channel.queue_declare(
+        queue="order_recovery_dlq",
+        durable=True
+    )
+
     channel.basic_qos(prefetch_count=1)
 
     channel.basic_consume(
@@ -49,6 +54,10 @@ def run_worker():
 def process_message(ch, method, properties, body):
     message = json.loads(body)
     order_id = message["order_id"]
+    retry_count = message.get("retry_count", 0)
+    MAX_RETRIES = 5
+
+    logger.info("Received recovery job for order %s", order_id)
 
     recovery_complete = False
 
@@ -75,16 +84,36 @@ def process_message(ch, method, properties, body):
     if recovery_complete:
         ch.basic_ack(delivery_tag=method.delivery_tag)
         logger.info("Recovery complete for order %s", order_id)
+    
     else:
-        ch.basic_publish(
-                exchange="",
-                routing_key="order_recovery_retry",
-                body=json.dumps({"order_id": order_id}),
-                properties=pika.BasicProperties(
-                    delivery_mode=2,
-                ),
-                mandatory=True,
+        retry_count += 1
+
+        if retry_count >= MAX_RETRIES:
+            destination = "order_recovery_dlq"
+            logger.warning(
+                "Order %s exhausted retries. Moving to DLQ.",
+                order_id
             )
+        else:
+            destination = "order_recovery_retry"
+            logger.info(
+                "Order %s: retry %s/%s",
+                order_id,
+                retry_count,
+                MAX_RETRIES
+            )
+
+        ch.basic_publish(
+            exchange="",
+            routing_key=destination,
+            body=json.dumps({
+                "order_id": order_id,
+                "retry_count": retry_count
+            }),
+            properties=pika.BasicProperties(delivery_mode=2),
+            mandatory=True
+        )
+
         ch.basic_ack(delivery_tag=method.delivery_tag)
 
 if __name__ == "__main__":

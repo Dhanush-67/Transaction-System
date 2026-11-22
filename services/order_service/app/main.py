@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from services.order_service.app.database import get_db
 from services.order_service.app.models import Order
 from services.order_service.app.recovery import recover_compensation, resolve_unknown_payment, release_reservation, commit_reservations
+from services.order_service.app.messaging import publish_recovery_job
 
 import httpx
 
@@ -93,6 +94,8 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
         new_order.status = "PAYMENT_UNKNOWN"
         db.commit()
 
+        schedule_recovery(new_order.id)
+
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Payment outcome unknown; order is awaiting recovery",
@@ -101,6 +104,7 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
     if not 200 <= payment_response.status_code < 300:
         new_order.status = "PAYMENT_UNKNOWN"
         db.commit()
+        schedule_recovery(new_order.id)
 
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -126,6 +130,7 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
             new_order.refund_pending = True
             new_order.release_pending = True
             db.commit()
+            schedule_recovery(new_order.id)
 
             db.refresh(new_order)
 
@@ -135,12 +140,14 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
         new_order.refund_pending = False
         new_order.release_pending = True
         db.commit()
+        schedule_recovery(new_order.id)
 
         db.refresh(new_order)
 
     else:
         new_order.status = "PAYMENT_UNKNOWN"
         db.commit() 
+        schedule_recovery(new_order.id)
     
 
     return OrderResponse(order_id=new_order.id, status=new_order.status, customer_id=order.customer_id, amount=order.amount)
@@ -171,3 +178,12 @@ def recover_order(order_id: int, db: Session = Depends(get_db)):
         customer_id=order.customer_id,
         amount=order.amount,
     )
+
+def schedule_recovery(order_id: int):
+    try:
+        publish_recovery_job(order_id)
+    except Exception:
+        logger.exception(
+            "Failed to publish recovery job for order %s",
+            order_id
+        )
