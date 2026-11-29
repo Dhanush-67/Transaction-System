@@ -2,6 +2,11 @@ from fastapi import FastAPI, status, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from services.order_service.app.config import (
+    INVENTORY_SERVICE_URL,
+    PAYMENT_SERVICE_URL,
+)
+
 from services.order_service.app.database import get_db
 from services.order_service.app.models import Order, OutboxEvent
 from services.order_service.app.recovery import recover_compensation, resolve_unknown_payment, release_reservation, commit_reservations
@@ -48,7 +53,7 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
 
     try:
         inventory_response = httpx.post(
-        "http://localhost:8002/reservations",
+        f"{INVENTORY_SERVICE_URL}/reservations",
         json={
             "product_id": order.item.product_id,
             "quantity": order.item.quantity,

@@ -3,7 +3,7 @@ import pika
 
 def publish_recovery_job(order_id: int):
     connection = pika.BlockingConnection(
-        pika.ConnectionParameters(host="localhost")
+        pika.ConnectionParameters(host=RABBITMQ_HOST)
     )
 
     try:

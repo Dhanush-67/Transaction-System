@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 def run_worker():
     connection = pika.BlockingConnection(
-        pika.ConnectionParameters(host="localhost")
+        pika.ConnectionParameters(host=RABBITMQ_HOST)
     )
 
     channel = connection.channel()
