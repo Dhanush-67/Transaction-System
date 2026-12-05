@@ -1,9 +1,22 @@
 import json
 import pika
+import os
+
+RABBITMQ_USER = os.environ["RABBITMQ_USER"]
+RABBITMQ_PASSWORD = os.environ["RABBITMQ_PASSWORD"]
+RABBITMQ_HOST = os.environ["RABBITMQ_HOST"]
 
 def publish_recovery_job(order_id: int):
+    credentials = pika.PlainCredentials(
+        RABBITMQ_USER,
+        RABBITMQ_PASSWORD
+    )
+
     connection = pika.BlockingConnection(
-        pika.ConnectionParameters(host=RABBITMQ_HOST)
+        pika.ConnectionParameters(
+            host=RABBITMQ_HOST,
+            credentials=credentials
+        )
     )
 
     try:

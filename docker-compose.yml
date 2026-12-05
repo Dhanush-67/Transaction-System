@@ -24,6 +24,14 @@ services:
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   payment-service:
     build:
@@ -35,7 +43,134 @@ services:
     environment:
       PAYMENT_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/payment_db
     depends_on:
+      payment-migrate:
+        condition: service_completed_successfully
+
+  payment-migrate:
+    image: payment-service
+    build:
+      context: .
+      dockerfile: services/payment_service/Dockerfile
+    environment:
+      PAYMENT_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/payment_db
+    command:
+      [
+        "alembic",
+        "-c",
+        "services/payment_service/alembic.ini",
+        "upgrade",
+        "head",
+      ]
+    depends_on:
       postgres:
+        condition: service_healthy
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: services/inventory_service/Dockerfile
+    image: inventory-service
+    ports:
+      - "8002:8002"
+    environment:
+      INVENTORY_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/inventory_db
+    depends_on:
+      inventory-migrate:
+        condition: service_completed_successfully
+
+  inventory-migrate:
+    image: inventory-service
+    build:
+      context: .
+      dockerfile: services/inventory_service/Dockerfile
+    environment:
+      INVENTORY_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/inventory_db
+    command:
+      [
+        "alembic",
+        "-c",
+        "services/inventory_service/alembic.ini",
+        "upgrade",
+        "head",
+      ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  order-service:
+    build:
+      context: .
+      dockerfile: services/order_service/Dockerfile
+    image: order-service
+    ports:
+      - "8001:8001"
+    environment:
+      ORDER_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/order_db
+      INVENTORY_SERVICE_URL: http://inventory-service:8002
+      PAYMENT_SERVICE_URL: http://payment-service:8003
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      order-migrate:
+        condition: service_completed_successfully
+      payment-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+
+  order-migrate:
+    image: order-service
+    build:
+      context: .
+      dockerfile: services/order_service/Dockerfile
+    environment:
+      ORDER_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/order_db
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  recovery-worker:
+    image: order-service
+    build:
+      context: .
+      dockerfile: services/order_service/Dockerfile
+    command: ["python", "-m", "services.order_service.app.worker"]
+    environment:
+      ORDER_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/order_db
+      INVENTORY_SERVICE_URL: http://inventory-service:8002
+      PAYMENT_SERVICE_URL: http://payment-service:8003
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      order-migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      payment-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+
+  outbox-publisher:
+    image: order-service
+    build:
+      context: .
+      dockerfile: services/order_service/Dockerfile
+    command: ["python", "-m", "services.order_service.app.outbox_publisher"]
+    environment:
+      ORDER_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/order_db
+      INVENTORY_SERVICE_URL: http://inventory-service:8002
+      PAYMENT_SERVICE_URL: http://payment-service:8003
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      order-migrate:
+        condition: service_completed_successfully
+      rabbitmq:
         condition: service_healthy
 
 volumes:

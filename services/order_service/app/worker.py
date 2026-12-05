@@ -9,12 +9,26 @@ from services.order_service.app.recovery import (
     recover_compensation,
 )
 
+from services.order_service.app.config import (
+    RABBITMQ_HOST,
+    RABBITMQ_USER,
+    RABBITMQ_PASSWORD,
+)
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 def run_worker():
+    credentials = pika.PlainCredentials(
+        RABBITMQ_USER,
+        RABBITMQ_PASSWORD
+    )
+
     connection = pika.BlockingConnection(
-        pika.ConnectionParameters(host=RABBITMQ_HOST)
+        pika.ConnectionParameters(
+            host=RABBITMQ_HOST,
+            credentials=credentials
+        )
     )
 
     channel = connection.channel()
