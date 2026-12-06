@@ -87,7 +87,7 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
 
     try:
         payment_response = httpx.post(
-            "http://localhost:8003/payments",
+            f"{PAYMENT_SERVICE_URL}/payments",
             json={
                 "order_id": new_order.id,
                 "amount": new_order.amount,

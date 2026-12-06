@@ -38,3 +38,6 @@ pip install ...
 
 Update requirements after installing a new package:
 pip freeze > requirements.txt
+
+Start docker container for the whole transaction system:
+docker compose up -d --build

@@ -5,12 +5,16 @@ from sqlalchemy.orm import Session
 
 from services.order_service.app.models import Order
 
+from services.order_service.app.config import (
+    INVENTORY_SERVICE_URL,
+    PAYMENT_SERVICE_URL,
+)
 
 
 def resolve_unknown_payment(order: Order, db: Session) -> None:
     try:
         response = httpx.get(
-            f"http://localhost:8003/payments/by-order/{order.id}"
+            f"{PAYMENT_SERVICE_URL}/payments/by-order/{order.id}"
         )
     except httpx.RequestError:
         return  # Payment unavailable. Check again later.
@@ -50,7 +54,7 @@ def recover_compensation(order: Order, db: Session) -> None:
         if not release_reservation(order.reservation_id):
             try:
                 reservation_response = httpx.get(
-                    f"http://localhost:8002/reservations/{order.reservation_id}"
+                    f"{INVENTORY_SERVICE_URL}/reservations/{order.reservation_id}"
                 )
             except httpx.RequestError:
                 return
@@ -68,7 +72,7 @@ def recover_compensation(order: Order, db: Session) -> None:
 
                 try:
                     payment_response = httpx.get(
-                        f"http://localhost:8003/payments/{order.payment_id}"
+                        f"{PAYMENT_SERVICE_URL}/payments/{order.payment_id}"
                     )
                 except httpx.RequestError:
                     return
@@ -97,7 +101,7 @@ def recover_compensation(order: Order, db: Session) -> None:
 
         try:
             response = httpx.post(
-                f"http://localhost:8003/payments/{order.payment_id}/refund"
+                f"{PAYMENT_SERVICE_URL}/payments/{order.payment_id}/refund"
             )
         except httpx.RequestError:
             return
@@ -115,7 +119,7 @@ def recover_compensation(order: Order, db: Session) -> None:
 def release_reservation(reservation_id: int) -> bool:
     try:
         response = httpx.post(
-            f"http://localhost:8002/reservations/{reservation_id}/release"
+            f"{INVENTORY_SERVICE_URL}/reservations/{reservation_id}/release"
         )
     except httpx.RequestError:
         return False
@@ -125,7 +129,7 @@ def release_reservation(reservation_id: int) -> bool:
 def commit_reservations(reservation_id: int) -> bool:
     try:
         response = httpx.post(
-            f"http://localhost:8002/reservations/{reservation_id}/commit"
+            f"{INVENTORY_SERVICE_URL}/reservations/{reservation_id}/commit"
         )
     except httpx.RequestError:
         return False

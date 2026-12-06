@@ -334,3 +334,191 @@ flowchart TD
 - **Delayed Retry Queue:** Holds unresolved jobs temporarily before returning them to the main queue.
 - **Dead-Letter Queue (DLQ):** Stores jobs that exhaust their retry limit.
 - **Idempotency:** Duplicate messages can be processed safely without repeating completed operations.
+
+# Containerized Architecture (Docker Compose)
+
+The entire transaction system is containerized using Docker and orchestrated through Docker Compose.
+
+Each microservice has its own Docker image to support independent development and deployment. The Order API, Recovery Worker, Outbox Publisher, and Order Migration container share the same Order Service image but execute different startup commands.
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    Client[Client]
+
+    subgraph Docker["Docker Compose Network"]
+        O["Order Service :8001"]
+        P["Payment Service :8003"]
+        I["Inventory Service :8002"]
+
+        subgraph PG["PostgreSQL Container :5432"]
+            ODB[("order_db")]
+            PDB[("payment_db")]
+            IDB[("inventory_db")]
+        end
+
+        OP["Outbox Publisher"]
+        W["Recovery Worker"]
+
+        subgraph RMQ["RabbitMQ Container :5672"]
+            MQ["Main Recovery Queue"]
+            RQ["Delayed Retry Queue"]
+            DLQ["Dead-Letter Queue"]
+        end
+
+        O -->|HTTP| P
+        O -->|HTTP| I
+
+        O --> ODB
+        P --> PDB
+        I --> IDB
+
+        ODB -->|Poll unpublished events| OP
+        OP -->|Publish recovery job| MQ
+        MQ -->|Deliver job| W
+
+        W -->|Query and update order| ODB
+        W -->|HTTP| P
+        W -->|HTTP| I
+
+        W -->|Unresolved| RQ
+        RQ -->|TTL expires| MQ
+        W -->|Retries exhausted| DLQ
+        W -.->|ACK| MQ
+    end
+
+    Client -->|HTTP :8001| O
+
+    PV[("postgres_data volume")]
+    RV[("rabbitmq_data volume")]
+
+    PG --- PV
+    RMQ --- RV
+```
+
+## Docker Images and Containers
+
+```mermaid
+flowchart TD
+    OI["Order Service Image"]
+    PI["Payment Service Image"]
+    II["Inventory Service Image"]
+    PGI["Official PostgreSQL Image"]
+    RMI["Official RabbitMQ Image"]
+
+    OI --> O["Order API"]
+    OI --> OM["Order Migration"]
+    OI --> W["Recovery Worker"]
+    OI --> OP["Outbox Publisher"]
+
+    PI --> P["Payment API"]
+    PI --> PM["Payment Migration"]
+
+    II --> I["Inventory API"]
+    II --> IM["Inventory Migration"]
+
+    PGI --> PG["PostgreSQL"]
+    RMI --> RMQ["RabbitMQ"]
+```
+
+- 3 custom application images
+- 2 official infrastructure images
+- 7 long-running containers
+- 3 short-lived migration containers
+
+## Container Startup Dependency Flow
+
+```mermaid
+flowchart TD
+    PG["PostgreSQL"]
+    RMQ["RabbitMQ"]
+
+    PG -->|Health check passes| OM["Order Migration"]
+    PG -->|Health check passes| PM["Payment Migration"]
+    PG -->|Health check passes| IM["Inventory Migration"]
+
+    OM -->|Exit code 0| O["Order API"]
+    PM -->|Exit code 0| P["Payment API"]
+    IM -->|Exit code 0| I["Inventory API"]
+
+    P -->|Started| O
+    I -->|Started| O
+
+    OM -->|Exit code 0| W["Recovery Worker"]
+    OM -->|Exit code 0| OP["Outbox Publisher"]
+
+    RMQ -->|Healthy| W
+    RMQ -->|Healthy| OP
+
+    P -->|Started| W
+    I -->|Started| W
+```
+
+### Startup Guarantees
+
+- PostgreSQL must pass its health check before migrations begin.
+- Migration containers apply Alembic migrations and exit.
+- Application containers wait for their required migrations to complete successfully.
+- The Recovery Worker and Outbox Publisher wait for RabbitMQ to become healthy.
+- The Order API does not depend on RabbitMQ availability because recovery events are persisted using the transactional outbox pattern.
+- Payment and Inventory API dependencies currently guarantee startup order, not application readiness.
+
+## Container Networking
+
+Docker Compose creates a shared network and provides DNS-based service discovery.
+
+| Service           | Internal Address       |
+| ----------------- | ---------------------- |
+| Order Service     | order-service:8001     |
+| Payment Service   | payment-service:8003   |
+| Inventory Service | inventory-service:8002 |
+| PostgreSQL        | postgres:5432          |
+| RabbitMQ          | rabbitmq:5672          |
+
+Service addresses are injected through environment variables instead of being hardcoded into application source code.
+
+Published host ports are used for local development and debugging. Internal container-to-container communication does not require published ports.
+
+## Persistent Storage
+
+| Volume        | Container Mount Path     | Purpose                                                        |
+| ------------- | ------------------------ | -------------------------------------------------------------- |
+| postgres_data | /var/lib/postgresql/data | Persists database records and schemas                          |
+| rabbitmq_data | /var/lib/rabbitmq        | Persists broker state, durable queues, and persistent messages |
+
+Named volumes allow stored data to survive container removal and recreation.
+
+PostgreSQL initialization scripts create the three service databases when the PostgreSQL data directory is first initialized. Alembic migration containers manage their respective database schemas.
+
+## Key Architectural Concepts
+
+- **Independent Images:** Each microservice has its own independently buildable image.
+- **Image Reuse:** Multiple containers can execute different processes from the same image.
+- **Service Discovery:** Docker DNS resolves service names to container IP addresses.
+- **Environment-Based Configuration:** Application code is independent of deployment-specific addresses and credentials.
+- **Persistent Volumes:** Database and message broker data survive container recreation.
+- **Health Checks:** Infrastructure readiness is verified before dependent containers start.
+- **Dedicated Migration Containers:** Database migrations are separated from application startup, avoiding concurrent migrations when scaling application replicas.
+- **Transactional Outbox:** Recovery events remain durable even when RabbitMQ is unavailable.
+- **Asynchronous Recovery:** RabbitMQ delivers recovery jobs independently of the original HTTP request.
+
+## Starting the System
+
+After configuring the required environment variables:
+
+```bash
+docker compose up -d --build
+```
+
+Inspect container status:
+
+```bash
+docker compose ps -a
+```
+
+Stop the system while preserving persistent data:
+
+```bash
+docker compose down
+```
