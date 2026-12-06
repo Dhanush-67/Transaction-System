@@ -14,6 +14,11 @@ with patch.dict(os.environ, {
     "ORDER_DATABASE_URL": "sqlite://",
     "INVENTORY_DATABASE_URL": "sqlite://",
     "PAYMENT_DATABASE_URL": "sqlite://",
+    "INVENTORY_SERVICE_URL": "http://localhost:8002",
+    "PAYMENT_SERVICE_URL": "http://localhost:8003",
+    "RABBITMQ_HOST": "localhost",
+    "RABBITMQ_USER": "test",
+    "RABBITMQ_PASSWORD": "test",
 }):
     from services.order_service.app import main as orders
     from services.inventory_service.app import main as inventory
