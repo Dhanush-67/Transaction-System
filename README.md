@@ -41,3 +41,9 @@ pip freeze > requirements.txt
 
 Start docker container for the whole transaction system:
 docker compose up -d --build
+
+Run application/unit test
+python -m unittest discover -s tests/application -v
+
+Run integration tests
+python -m unittest discover -s tests/integration -v

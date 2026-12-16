@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from services.inventory_service.app.database import get_db
 from services.inventory_service.app.models import InventoryItem, Reservation
+from sqlalchemy.exc import IntegrityError
 
 app = FastAPI(title="Inventory Service")
 
@@ -15,8 +16,8 @@ class InventoryItemResponse(BaseModel):
     reserved_quantity: int
 
 class InventoryItemRequest(BaseModel):
-    product_id: int
-    quantity: int
+    product_id: int = Field(ge=0)
+    quantity: int = Field(ge=0)
 
 class ReservationRequest(BaseModel):
     product_id: int
@@ -153,6 +154,29 @@ def commit_reservation(reservation_id: int, db: Session = Depends(get_db)):
         "reservation_id": reservation.id,
         "status": reservation.status
     }
+
+@app.post("/items", response_model=InventoryItemResponse, status_code=status.HTTP_201_CREATED)
+def create_item(item: InventoryItemRequest, db: Session = Depends(get_db)):
+    new_item = InventoryItem(
+        id=item.product_id,
+        available_quantity=item.quantity,
+        reserved_quantity=0,
+    )
+
+    try:
+        db.add(new_item)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Inventory item already exists")
+
+    db.refresh(new_item)
+
+    return InventoryItemResponse(
+        product_id=new_item.id,
+        available_quantity=new_item.available_quantity,
+        reserved_quantity=new_item.reserved_quantity,
+    )
 
 
 @app.post("/reservations/{reservation_id}/release")
