@@ -45,6 +45,17 @@ services:
     depends_on:
       payment-migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   payment-migrate:
     image: payment-service
@@ -77,6 +88,17 @@ services:
     depends_on:
       inventory-migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   inventory-migrate:
     image: inventory-service
@@ -115,9 +137,20 @@ services:
       order-migrate:
         condition: service_completed_successfully
       payment-service:
-        condition: service_started
+        condition: service_healthy
       inventory-service:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   order-migrate:
     image: order-service
@@ -150,9 +183,9 @@ services:
       rabbitmq:
         condition: service_healthy
       payment-service:
-        condition: service_started
+        condition: service_healthy
       inventory-service:
-        condition: service_started
+        condition: service_healthy
 
   outbox-publisher:
     image: order-service

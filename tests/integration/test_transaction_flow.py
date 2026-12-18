@@ -1,5 +1,6 @@
 import unittest
 import httpx
+import random
 
 ORDER_SERVICE_URL = "http://localhost:8001"
 INVENTORY_SERVICE_URL = "http://localhost:8002"
@@ -9,18 +10,18 @@ PAYMENT_SERVICE_URL = "http://localhost:8003"
 class TransactionFlowTest(unittest.TestCase):
 
     def setUp(self):
-        pass
+        self.product_id = random.randint(1, 2_000_000_000)
 
     def test_successful_order(self):
 
-        inventory_response = httpx.post(f"{INVENTORY_SERVICE_URL}/items",json={"product_id": 6, "quantity": 10})
+        inventory_response = httpx.post(f"{INVENTORY_SERVICE_URL}/items",json={"product_id": self.product_id, "quantity": 10})
         self.assertEqual(inventory_response.status_code, 201)
 
         order_status = httpx.post(f"{ORDER_SERVICE_URL}/orders", json={ 
             "customer_id": 1,
             "amount": 25.0,
             "item": {
-                    "product_id": 6,
+                    "product_id": self.product_id,
                     "quantity": 5
                 }
         })
@@ -45,7 +46,7 @@ class TransactionFlowTest(unittest.TestCase):
         self.assertEqual(payment_status.json()["status"], "SUCCEEDED")
 
 
-        inventory_status = httpx.get(f"{INVENTORY_SERVICE_URL}/items/6")
+        inventory_status = httpx.get(f"{INVENTORY_SERVICE_URL}/items/{self.product_id}")
         self.assertEqual(inventory_status.status_code, 200)
         self.assertEqual(inventory_status.json()["available_quantity"], 5)
         self.assertEqual(inventory_status.json()["reserved_quantity"], 0)

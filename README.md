@@ -42,6 +42,9 @@ pip freeze > requirements.txt
 Start docker container for the whole transaction system:
 docker compose up -d --build
 
+Start dokcker container for whole transaction system once all services are running and not containers:
+docker compose up -d --build --wait --wait-timeout 120
+
 Run application/unit test
 python -m unittest discover -s tests/application -v
 
