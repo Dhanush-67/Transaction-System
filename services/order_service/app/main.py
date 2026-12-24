@@ -102,7 +102,11 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Payment outcome unknown; order is awaiting recovery",
+            detail={
+                        "message": "Payment outcome unknown; order is awaiting recovery",
+                        "order_id": new_order.id,
+                        "status": new_order.status
+                    }
         )
 
     if not 200 <= payment_response.status_code < 300:
@@ -112,7 +116,11 @@ def create_order(order: OrderRequest, db: Session = Depends(get_db)):
 
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Payment outcome unresolved; order is awaiting recovery",
+            detail={
+                        "message": "Payment outcome unknown; order is awaiting recovery",
+                        "order_id": new_order.id,
+                        "status": new_order.status
+                    }
         )
 
     payment_data = payment_response.json()

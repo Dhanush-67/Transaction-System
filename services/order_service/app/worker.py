@@ -1,7 +1,8 @@
 import logging
 import json
 import pika
-
+import time
+import socket
 from services.order_service.app.database import SessionLocal
 from services.order_service.app.models import Order
 from services.order_service.app.recovery import (
@@ -131,4 +132,10 @@ def process_message(ch, method, properties, body):
         ch.basic_ack(delivery_tag=method.delivery_tag)
 
 if __name__ == "__main__":
-    run_worker()
+    while True:
+        try:
+            run_worker()
+        except(pika.exceptions.AMQPConnectionError, socket.gaierror):
+            logger.exception("RabbitMQ connection lost. Retrying in 5 seconds...")
+            time.sleep(5)
+
