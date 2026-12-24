@@ -9,7 +9,6 @@ INVENTORY_SERVICE_URL = "http://localhost:8002"
 PAYMENT_SERVICE_URL = "http://localhost:8003"
 
 
-
 class TransactionFlowTest(unittest.TestCase):
 
     def setUp(self):
@@ -30,211 +29,146 @@ class TransactionFlowTest(unittest.TestCase):
             time.sleep(poll_interval)
         return False
 
-    def test_successful_order(self):
-
-        inventory_response = httpx.post(f"{INVENTORY_SERVICE_URL}/items",json={"product_id": self.product_id, "quantity": 10})
-        self.assertEqual(inventory_response.status_code, 201)
-
-        order_status = httpx.post(f"{ORDER_SERVICE_URL}/orders", json={ 
-            "customer_id": 1,
-            "amount": 25.0,
-            "item": {
-                    "product_id": self.product_id,
-                    "quantity": 5
-                }
-        })
-
-        self.assertEqual(
-            order_status.status_code,
-            201,
-            order_status.text
-            )
-        self.assertEqual(order_status.json()["status"], "COMPLETED")
-
-        double_check_order_status = httpx.get(f"{ORDER_SERVICE_URL}/orders/{order_status.json()['order_id']}")
-        self.assertEqual(double_check_order_status.status_code, 200)
-        self.assertEqual(double_check_order_status.json()["status"], "COMPLETED")
-
-        order_id = order_status.json()["order_id"]
-
-        payment_status = httpx.get(
-            f"{PAYMENT_SERVICE_URL}/payments/by-order/{order_id}"
+    def create_inventory_item(self, quantity=10):
+        response = httpx.post(
+            f"{INVENTORY_SERVICE_URL}/items",
+            json={"product_id": self.product_id, "quantity": quantity},
         )
-        self.assertEqual(payment_status.status_code, 200, payment_status.text)
-        self.assertEqual(payment_status.json()["status"], "SUCCEEDED")
+        self.assertEqual(response.status_code, 201, response.text)
+        return response
 
-
-        inventory_status = httpx.get(f"{INVENTORY_SERVICE_URL}/items/{self.product_id}")
-        self.assertEqual(inventory_status.status_code, 200)
-        self.assertEqual(inventory_status.json()["available_quantity"], 5)
-        self.assertEqual(inventory_status.json()["reserved_quantity"], 0)
-
-    def test_automatic_payment_recovery(self):
-        inventory_response = httpx.post(f"{INVENTORY_SERVICE_URL}/items",json={"product_id": self.product_id, "quantity": 10})
-        self.assertEqual(inventory_response.status_code, 201)
-
-        self.addCleanup(
-            subprocess.run,
-            [
-                "docker", "compose", "up", "-d",
-                "--wait", "--wait-timeout", "120",
-                "payment-service"
-            ],
-            check=True
+    def place_order(self, customer_id=1, amount=25.0, quantity=5):
+        return httpx.post(
+            f"{ORDER_SERVICE_URL}/orders",
+            json={
+                "customer_id": customer_id,
+                "amount": amount,
+                "item": {"product_id": self.product_id, "quantity": quantity},
+            },
         )
 
-        subprocess.run(["docker", "compose", "stop", "payment-service"], check=True)
-
-        order_status = httpx.post(f"{ORDER_SERVICE_URL}/orders", json={ 
-            "customer_id": 1,
-            "amount": 25.0,
-            "item": {
-                    "product_id": self.product_id,
-                    "quantity": 5
-                }
-        })
-
-        self.assertEqual(
-            order_status.status_code,
-            503,
-            order_status.text
-            )
-
-        error_detail = order_status.json()["detail"]
-        self.assertEqual(error_detail["status"], "PAYMENT_UNKNOWN")
-        order_id = error_detail["order_id"]
-
-        inventory_status = httpx.get(f"{INVENTORY_SERVICE_URL}/items/{self.product_id}")
-        self.assertEqual(inventory_status.status_code, 200)
-        self.assertEqual(inventory_status.json()["available_quantity"], 10)
-        self.assertEqual(inventory_status.json()["reserved_quantity"], 5)
-
-        subprocess.run(
-            [
-                "docker", "compose", "up", "-d",
-                "--wait", "--wait-timeout", "120",
-                "payment-service"
-            ],
-            check=True
-        )
-
-        create_payment_response = httpx.post(f"{PAYMENT_SERVICE_URL}/payments", json={
-            "order_id": order_id,
-            "amount": 25.0
-        })
-        self.assertEqual(create_payment_response.status_code, 201)
-
-        self.assertTrue(self.wait_for_order_status(order_id, "FAILED"), f"Order {order_id} did not reach FAILED before timeout")
-
-        inventory_status = httpx.get(f"{INVENTORY_SERVICE_URL}/items/{self.product_id}")
-        self.assertEqual(inventory_status.status_code, 200)
-        self.assertEqual(inventory_status.json()["available_quantity"], 10)
-        self.assertEqual(inventory_status.json()["reserved_quantity"], 0)
-
-        payment_status = httpx.get(
-            f"{PAYMENT_SERVICE_URL}/payments/by-order/{order_id}"
-        )
-        self.assertEqual(payment_status.status_code, 200, payment_status.text)
-        self.assertEqual(payment_status.json()["status"], "REFUNDED")
-
-    def test_recovery_during_rabbitmq_outage(self):
-        inventory_response = httpx.post(f"{INVENTORY_SERVICE_URL}/items",json={"product_id": self.product_id, "quantity": 10})
-        self.assertEqual(inventory_response.status_code, 201)
-
-        self.addCleanup(
-            subprocess.run,
-            [
-                "docker", "compose", "up", "-d",
-                "--wait", "--wait-timeout", "120",
-                "payment-service", "rabbitmq",
-            ],
-            check=True,
-        )
-
-        subprocess.run(
-            ["docker", "compose", "stop", "rabbitmq", "payment-service"],
-            check=True
-        )
-
-        order_status = httpx.post(f"{ORDER_SERVICE_URL}/orders", json={ 
-            "customer_id": 1,
-            "amount": 25.0,
-            "item": {
-                    "product_id": self.product_id,
-                    "quantity": 5
-                }
-        })
-
-        self.assertEqual(
-            order_status.status_code,
-            503,
-            order_status.text
-        )
-
-        error_detail = order_status.json()["detail"]
-        self.assertEqual(error_detail["status"], "PAYMENT_UNKNOWN")
-        order_id = error_detail["order_id"]
-
-        inventory_status = httpx.get(f"{INVENTORY_SERVICE_URL}/items/{self.product_id}")
-        self.assertEqual(inventory_status.status_code, 200)
-        self.assertEqual(inventory_status.json()["available_quantity"], 10)
-        self.assertEqual(inventory_status.json()["reserved_quantity"], 5)
-
-        subprocess.run(
-            [
-                "docker", "compose", "up", "-d",
-                "--wait", "--wait-timeout", "120",
-                "payment-service"
-            ],
-            check=True,
-        )
-
-        create_payment_response = httpx.post(f"{PAYMENT_SERVICE_URL}/payments", json={
-            "order_id": order_id,
-            "amount": 25.0
-        })
-        self.assertEqual(create_payment_response.status_code, 201)
-
-        order_status = httpx.get(
+    def assert_order_status(self, order_id, expected_status):
+        response = httpx.get(
             f"{ORDER_SERVICE_URL}/orders/{order_id}"
         )
-        self.assertEqual(order_status.status_code, 200)
-        self.assertEqual(order_status.json()["status"], "PAYMENT_UNKNOWN")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], expected_status)
 
-        payment_status = httpx.get(
+    def assert_inventory(self, available, reserved):
+        response = httpx.get(f"{INVENTORY_SERVICE_URL}/items/{self.product_id}")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["available_quantity"], available)
+        self.assertEqual(response.json()["reserved_quantity"], reserved)
+
+    def assert_payment_status(self, order_id, expected_status):
+        response = httpx.get(
             f"{PAYMENT_SERVICE_URL}/payments/by-order/{order_id}"
         )
-        self.assertEqual(payment_status.status_code, 200)
-        self.assertEqual(payment_status.json()["status"], "SUCCEEDED")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], expected_status)
 
-        inventory_status = httpx.get(
-            f"{INVENTORY_SERVICE_URL}/items/{self.product_id}"
+    def create_payment(self, order_id, amount=25.0):
+        response = httpx.post(
+            f"{PAYMENT_SERVICE_URL}/payments",
+            json={"order_id": order_id, "amount": amount},
         )
-        self.assertEqual(inventory_status.status_code, 200)
-        self.assertEqual(inventory_status.json()["available_quantity"], 10)
-        self.assertEqual(inventory_status.json()["reserved_quantity"], 5)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response
 
+    def start_services(self, *services):
         subprocess.run(
             [
                 "docker", "compose", "up", "-d",
-                "--wait", "--wait-timeout", "120",
-                "rabbitmq"
+                "--wait", "--wait-timeout", "120", *services,
             ],
-            check=True
+            check=True,
         )
 
-        self.assertTrue(self.wait_for_order_status(order_id, "FAILED"), f"Order {order_id} did not reach FAILED before timeout")
+    def stop_services(self, *services):
+        subprocess.run(["docker", "compose", "stop", *services], check=True)
 
-        inventory_status = httpx.get(f"{INVENTORY_SERVICE_URL}/items/{self.product_id}")
-        self.assertEqual(inventory_status.status_code, 200)
-        self.assertEqual(inventory_status.json()["available_quantity"], 10)
-        self.assertEqual(inventory_status.json()["reserved_quantity"], 0)
+    def test_successful_order(self):
+        self.create_inventory_item()
 
-        payment_status = httpx.get(
-            f"{PAYMENT_SERVICE_URL}/payments/by-order/{order_id}"
+        order_status = self.place_order()
+
+        self.assertEqual(order_status.status_code, 201, order_status.text)
+        self.assertEqual(order_status.json()["status"], "COMPLETED")
+
+        order_id = order_status.json()["order_id"]
+        self.assert_order_status(order_id, "COMPLETED")
+
+        self.assert_payment_status(order_id, "SUCCEEDED")
+
+        self.assert_inventory(available=5, reserved=0)
+
+    def test_automatic_payment_recovery(self):
+        self.create_inventory_item()
+
+        self.addCleanup(self.start_services, "payment-service")
+
+        self.stop_services("payment-service")
+
+        order_status = self.place_order()
+
+        self.assertEqual(order_status.status_code, 503, order_status.text)
+
+        error_detail = order_status.json()["detail"]
+        self.assertEqual(error_detail["status"], "PAYMENT_UNKNOWN")
+        order_id = error_detail["order_id"]
+
+        self.assert_inventory(available=10, reserved=5)
+
+        self.start_services("payment-service")
+
+        self.create_payment(order_id)
+
+        self.assertTrue(
+            self.wait_for_order_status(order_id, "FAILED"),
+            f"Order {order_id} did not reach FAILED before timeout",
         )
-        self.assertEqual(payment_status.status_code, 200, payment_status.text)
-        self.assertEqual(payment_status.json()["status"], "REFUNDED")
+
+        self.assert_inventory(available=10, reserved=0)
+
+        self.assert_payment_status(order_id, "REFUNDED")
+
+    def test_recovery_during_rabbitmq_outage(self):
+        self.create_inventory_item()
+
+        self.addCleanup(self.start_services, "payment-service", "rabbitmq")
+
+        self.stop_services("rabbitmq", "payment-service")
+
+        order_status = self.place_order()
+
+        self.assertEqual(order_status.status_code, 503, order_status.text)
+
+        error_detail = order_status.json()["detail"]
+        self.assertEqual(error_detail["status"], "PAYMENT_UNKNOWN")
+        order_id = error_detail["order_id"]
+
+        self.assert_inventory(available=10, reserved=5)
+
+        self.start_services("payment-service")
+
+        self.create_payment(order_id)
+
+        self.assert_order_status(order_id, "PAYMENT_UNKNOWN")
+
+        self.assert_payment_status(order_id, "SUCCEEDED")
+
+        self.assert_inventory(available=10, reserved=5)
+
+        self.start_services("rabbitmq")
+
+        self.assertTrue(
+            self.wait_for_order_status(order_id, "FAILED"),
+            f"Order {order_id} did not reach FAILED before timeout",
+        )
+
+        self.assert_inventory(available=10, reserved=0)
+
+        self.assert_payment_status(order_id, "REFUNDED")
 
 
 if __name__ == "__main__":
