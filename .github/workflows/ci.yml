@@ -10,6 +10,11 @@ jobs:
   application-tests:
     runs-on: ubuntu-latest
 
+    env:
+      POSTGRES_PASSWORD: ci_test_password
+      RABBITMQ_USER: ci_test_user
+      RABBITMQ_PASSWORD: ci_test_password
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
