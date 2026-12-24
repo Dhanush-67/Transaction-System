@@ -24,3 +24,34 @@ jobs:
 
       - name: Run application tests
         run: python -m unittest discover -s tests/application -v
+
+  integration-tests:
+    runs-on: ubuntu-latest
+
+    needs: application-tests
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build and start Docker containers
+        run: docker compose up -d --build --wait --wait-timeout 120
+
+      - name: Run integration tests
+        run: python -m unittest discover -s tests/integration -v
+
+      - name: Print container logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Clean up Docker infrastructure
+        if: always()
+        run: docker compose down -v
